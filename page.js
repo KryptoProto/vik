@@ -122,5 +122,43 @@
     $('updated').textContent = data.updatedAt ? `Numbers from ${day(data.updatedAt)}.` : '';
     draw();
   }
-  start();
+
+  // ---------- checking for updates ----------
+  // Compares this page's stamp with version.json, and reloads into the new version if there is one.
+  // The note left before a reload keeps a page that comes back old from reloading again.
+  const NOTE = 'site-update', LATE = 'Update is still on its way. Try again in a few minutes.';
+  // "2026-12-31.2": the number at the end can pass 9, so it can't be compared as text.
+  const newer = (a, b) => { const [d, n] = a.split('.'), [d2, n2] = b.split('.'); return d > d2 || (d === d2 && +n > +n2); };
+  const get = (url, cache) => fetch(url, { cache, signal: AbortSignal.timeout(15000) }).then((res) => { if (!res.ok) throw new Error(`${url}: ${res.status}`); return res; });
+  async function outdated() {
+    const { version } = await (await get('version.json?t=' + Date.now(), 'no-store')).json();
+    if (!/^\d{4}-\d\d-\d\d\.\d+$/.test(version)) throw new Error('Unreadable stamp');
+    return newer(version, document.querySelector('meta[name="site-version"]').content);
+  }
+  let hush = 0;
+  function tell(message, stay) {
+    clearTimeout(hush);
+    $('found').textContent = message;
+    if (!stay) hush = setTimeout(() => { $('found').textContent = ''; }, 4000);
+  }
+  $('update').onclick = async () => {
+    $('update').disabled = true; tell('Checking…', true);
+    try {
+      if (!await outdated()) tell('Up to date');
+      else {
+        tell('Updating…', true);
+        await Promise.all([location.pathname, 'page.js'].map(async (url) => (await get(url, 'reload')).arrayBuffer()));
+        sessionStorage.setItem(NOTE, Date.now()); // if this fails, so does the update, rather than risk a loop
+        return location.reload();
+      }
+    } catch { tell("Couldn't check. Try again when you're online."); }
+    $('update').disabled = false;
+  };
+  async function afterUpdate() {
+    let left = 0;
+    try { left = Number(sessionStorage.getItem(NOTE)); sessionStorage.removeItem(NOTE); } catch {}
+    if (Date.now() - left > 120e3 || !await outdated().catch(() => false)) return;
+    tell(LATE); $('update').scrollIntoView({ block: 'center' });
+  }
+  start().then(afterUpdate);
 }
